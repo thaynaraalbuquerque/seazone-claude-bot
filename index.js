@@ -8,12 +8,10 @@ const CLAUDE_API_KEY = process.env.CLAUDE_API_KEY;
 const META_TOKEN = process.env.META_TOKEN;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN;
 
-// Verificação do webhook com o Meta
 app.get("/webhook", (req, res) => {
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
-
   if (mode === "subscribe" && token === VERIFY_TOKEN) {
     console.log("Webhook verificado!");
     res.status(200).send(challenge);
@@ -22,35 +20,24 @@ app.get("/webhook", (req, res) => {
   }
 });
 
-// Recebe as mensagens do Instagram
 app.post("/webhook", async (req, res) => {
   const body = req.body;
-
   console.log("Webhook recebido:", JSON.stringify(body, null, 2));
 
   try {
-    const entries = body.entry || [];
-
-    for (const entry of entries) {
-      // Formato novo da API do Instagram
-      const messaging = entry.messaging || [];
-      const changes = entry.changes || [];
-
-      // Tenta pelo campo messaging
-      for (const event of messaging) {
+    for (const entry of body.entry || []) {
+      // Formato 1: entry.messaging (array)
+      for (const event of entry.messaging || []) {
         if (event.message && event.message.text && !event.message.is_echo) {
           await processarMensagem(event.sender.id, event.message.text);
         }
       }
 
-      // Tenta pelo campo changes
-      for (const change of changes) {
+      // Formato 2: entry.changes (array com value.message singular)
+      for (const change of entry.changes || []) {
         const value = change.value || {};
-        const msgs = value.messages || [];
-        for (const msg of msgs) {
-          if (msg.text) {
-            await processarMensagem(value.sender?.id || msg.from?.id, msg.text);
-          }
+        if (value.message && value.message.text && value.sender) {
+          await processarMensagem(value.sender.id, value.message.text);
         }
       }
     }
@@ -63,7 +50,6 @@ app.post("/webhook", async (req, res) => {
 
 async function processarMensagem(senderId, texto) {
   console.log(`Mensagem de ${senderId}: ${texto}`);
-
   try {
     const claudeRes = await axios.post(
       "https://api.anthropic.com/v1/messages",
@@ -86,14 +72,9 @@ async function processarMensagem(senderId, texto) {
     console.log(`Resposta do Claude: ${resposta}`);
 
     await axios.post(
-      `https://graph.facebook.com/v18.0/me/messages`,
-      {
-        recipient: { id: senderId },
-        message: { text: resposta },
-      },
-      {
-        params: { access_token: META_TOKEN },
-      }
+      "https://graph.facebook.com/v18.0/me/messages",
+      { recipient: { id: senderId }, message: { text: resposta } },
+      { params: { access_token: META_TOKEN } }
     );
 
     console.log("Resposta enviada com sucesso!");
